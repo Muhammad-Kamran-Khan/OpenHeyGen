@@ -37,8 +37,33 @@ export function ElementToolbar({ element: e }: { element: SceneElement }) {
   };
   const all = project.scenes.length > 1 ? <button type="button" className="ed-act" onClick={toAll}><CopyPlus size={14} />Apply to all</button> : null;
   return <div className="ed-toolbar" role="toolbar" aria-label={`${e.name} options`}>
-    {e.type === 'image' ? <><button type="button" className="ed-act" onClick={() => openTool('media')}><Repeat2 size={14} />Replace</button>{all}<button type="button" className="ed-act" onClick={() => asBackground(e.assetId)}><ImageUp size={14} />Set as background</button><StubButton stub="studio-ai-edit" className="ed-act"><Sparkles size={14} aria-hidden="true" />AI edit</StubButton></>
-      : <ColorField compact label={e.type === 'text' ? 'Text colour' : 'Shape colour'} value={e.color} onChange={(color) => set({ color }, 'color')} />}
+    {e.type === 'image' ? (
+  <>
+    <button type="button" className="ed-act" onClick={() => openTool('media')}>
+      <Repeat2 size={14} />
+      Replace
+    </button>
+
+    {all}
+
+    <button type="button" className="ed-act" onClick={() => asBackground(e.assetId)}>
+      <ImageUp size={14} />
+      Set as background
+    </button>
+
+    <StubButton stub="studio-ai-edit" className="ed-act">
+      <Sparkles size={14} aria-hidden="true" />
+      AI edit
+    </StubButton>
+  </>
+) : e.type === 'video' ? null : (
+  <ColorField
+    compact
+    label={e.type === 'text' ? 'Text colour' : 'Shape colour'}
+    value={e.color}
+    onChange={(color) => set({ color }, 'color')}
+  />
+)}
     {e.type === 'text' ? <TextTools element={e} set={set} /> : null}{e.type === 'image' ? null : all}<Motion />
     <Popover menu label={`More for ${e.name}`} className="ed-act" trigger={<Ellipsis size={16} />} width={200}>{(close) => { const then = (job: () => void) => () => { close(); job(); }; return <>
       <MenuItem icon={<Clock size={15} />} onClick={then(setTiming)}>Set when it shows</MenuItem>

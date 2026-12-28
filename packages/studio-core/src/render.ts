@@ -1,10 +1,11 @@
 /** Preview and export. Both run the same player, so what you see is what you get. */
-import { FRAME_SIZE, type Project, type TakeSegment } from '@openheygen/contracts';
+import { FRAME_SIZE, type Project, type Scene, type TakeSegment, type VideoElement } from '@openheygen/contracts';
 import type { FrameImages, PreviewHandle, RenderOptions, RenderResult, StudioStore } from './api.ts';
 import { assetKey, avatarKey, drawFrame, loadFrameFonts, projectText } from './compose.ts';
 import { cancellable, throwIfCancelled } from './errors.ts';
 import { isTakeCurrent } from './hash.ts';
 import { FrameVideo, loadImage } from './media.ts';
+import { visibleLayers } from './layer-timing.ts';
 import { sceneProblems } from './project.ts';
 import { buildTimeline, clipIndexAt, speechRanges, withCurrentTakes, type Clip, type Timeline } from './timeline.ts';
 import { addWebmDuration } from './webm.ts';
@@ -16,6 +17,9 @@ const MUSIC_DUCK = 0.55;
 const pictureAssets = (project: Project) => new Set(project.scenes.flatMap((s) => [
   ...(s.background.kind === 'image' ? [s.background.assetId] : []), ...s.elements.flatMap((e) => (e.type === 'image' ? [e.assetId] : [])),
 ]));
+
+const videoElementAssets = (project: Project): Set<string> =>
+  new Set(project.scenes.flatMap((s) => s.elements.flatMap((e) => (e.type === 'video' ? [e.assetId] : []))));
 
 /** Loads every picture a project needs, under the keys drawFrame uses. Pictures that are missing or unreadable are listed. */
 export async function loadFrameImages(project: Project, store: StudioStore): Promise<{ images: Map<string, CanvasImageSource>; missing: string[] }> {
@@ -60,13 +64,16 @@ class Player {
   private sources: AudioScheduledSourceNode[] = [];
   private nodes: AudioNode[] = [];
   private readonly videos = new Map<number, FrameVideo>();
+  private readonly elementVideos = new Map<string, FrameVideo>();   // keyed by assetKey(assetId)
+  private readonly elementVideoAudio =
+    new Map<string, MediaElementAudioSourceNode>();
   private readonly holds = new Set<'video' | 'hidden'>();
   private readonly paint: CanvasRenderingContext2D;
 
   constructor(
     canvas: HTMLCanvasElement, private readonly project: Project, private readonly audio: AudioContext, private readonly output: AudioNode,
     private readonly images: Map<string, CanvasImageSource>, private readonly speech: Map<string, AudioBuffer>, private readonly videoBlobs: Map<string, Blob>,
-    private readonly music: AudioBuffer | null, private readonly hooks: PlayerHooks,
+    private readonly elementVideoBlobs: Map<string, Blob>, private readonly music: AudioBuffer | null, private readonly hooks: PlayerHooks,
   ) {
     this.timeline = buildTimeline(project);
     const { width, height } = FRAME_SIZE[project.aspect];
@@ -134,8 +141,23 @@ class Player {
   destroy(): void {
     if (this.destroyed) return;
     this.turn++; this.halt(this.position); this.destroyed = true;
-    for (const v of this.videos.values()) v.destroy();
-    this.videos.clear(); this.speech.clear(); this.videoBlobs.clear(); this.images.clear();
+    for (const source of this.elementVideoAudio.values()) {
+      source.disconnect();
+    }
+
+    this.elementVideoAudio.clear();
+
+    for (const v of this.videos.values()) {
+      v.destroy();
+    }
+
+    for (const v of this.elementVideos.values()) {
+      v.destroy();
+    }
+
+    this.elementVideos.clear();
+    this.videos.clear();
+    this.speech.clear(); this.videoBlobs.clear(); this.images.clear();
     if (this.audio.state !== 'closed') void this.audio.close();
   }
 
@@ -144,7 +166,7 @@ class Player {
     if (on) this.holds.add(reason); else this.holds.delete(reason);
     const now = this.holds.size > 0;
     if (before === now || this.destroyed) return;
-    if (now) { void this.audio.suspend(); for (const v of this.videos.values()) v.el.pause(); } else if (this.playing) void this.audio.resume();
+    if (now) { void this.audio.suspend(); for (const v of this.videos.values()) v.el.pause(); for (const v of this.elementVideos.values()) v.el.pause(); } else if (this.playing) void this.audio.resume();
     this.hooks.onHold?.(now);
   }
 
@@ -155,6 +177,7 @@ class Player {
     for (const n of this.nodes) n.disconnect();
     this.sources = []; this.nodes = [];
     for (const v of this.videos.values()) v.el.pause();
+    for (const v of this.elementVideos.values()) v.el.pause();
     this.holds.clear();
   }
 
@@ -166,6 +189,74 @@ class Player {
     if (!video) this.videos.set(index, video = new FrameVideo(blob));
     return video;
   }
+
+  private elementVideo(assetId: string): FrameVideo | null {
+    const blob = this.elementVideoBlobs.get(assetId);
+
+    if (!blob || this.destroyed) return null;
+
+    const key = assetKey(assetId);
+    let video = this.elementVideos.get(key);
+
+    if (!video) {
+      video = new FrameVideo(blob, { muted: false });
+
+      this.elementVideos.set(key, video);
+
+      const source = this.audio.createMediaElementSource(video.el);
+
+      source.connect(this.output);
+
+      this.elementVideoAudio.set(key, source);
+    }
+
+    return video;
+  }
+
+  private sceneElementVideos(
+    scene: Scene,
+    timeSec: number,
+  ): Array<{
+    key: string;
+    video: FrameVideo;
+    element: VideoElement;
+  }> {
+    const list: Array<{
+      key: string;
+      video: FrameVideo;
+      element: VideoElement;
+    }> = [];
+
+    for (const e of visibleLayers(scene, timeSec)) {
+      if (e.type !== 'video') continue;
+
+      const video = this.elementVideo(e.assetId);
+
+      if (video) {
+        list.push({
+          key: assetKey(e.assetId),
+          video,
+          element: e,
+        });
+      }
+    }
+
+    return list;
+  }
+
+  private async waitForElementVideo(video: FrameVideo, clip: Clip, time: number): Promise<void> {
+    const { turn } = this;
+    this.hold('video', true);
+    const ok = await video.seek(clip.inScene + (time - clip.start));
+    if (turn !== this.turn) return;
+    if (!ok && this.hooks.strict) { this.fail(this.elementVideoError(clip.sceneIndex)); return; }
+    this.hold('video', false);
+  }
+
+  private elementVideoError(sceneIndex: number): Error {
+    return new Error(`A video layer in scene ${sceneIndex + 1} cannot be played in this browser. Record it again or try another browser.`);
+  }
+
   /** Keeps this clip and the next one open. Browsers limit how many videos a page may load at once. */
   private openAround(index: number): FrameVideo | null {
     for (const [i, v] of this.videos) if (i !== index && i !== index + 1) { v.destroy(); this.videos.delete(i); }
@@ -176,15 +267,34 @@ class Player {
   /** Paints a still moment, waiting for the right video frame. */
   private async show(time: number, turn: number): Promise<void> {
     const index = clipIndexAt(this.timeline, time);
+    const clip = this.timeline.clips[index]!;
     const video = this.openAround(index);
-    if (video && !await video.seek(time - this.timeline.clips[index]!.start) && this.hooks.strict) throw this.videoError(index);
+    if (video && !await video.seek(time - clip.start) && this.hooks.strict) throw this.videoError(index);
+    const local = clip.inScene + (time - clip.start);
+    const scene = this.project.scenes[clip.sceneIndex]!;
+
+    for (const { video: elementVideo } of this.sceneElementVideos(scene, local)) {
+      const ok = await elementVideo.seek(local);
+
+      if (!ok && this.hooks.strict) {
+        throw this.elementVideoError(clip.sceneIndex);
+      }
+    }
     if (turn === this.turn) this.draw(time, index);
   }
   private draw(time: number, index: number): void {
     const clip = this.timeline.clips[index];
     if (!clip) return;
-    const video = this.videos.get(index); const key = avatarKey(clip.sceneIndex);
-    const frames: FrameImages = { get: (k) => (k === key && video && !video.failed && video.el.readyState >= 2 ? video.el : this.images.get(k)) };
+    const video = this.videos.get(index);
+    const key = avatarKey(clip.sceneIndex);
+    const frames: FrameImages = {
+      get: (k) => {
+        if (k === key && video && !video.failed && video.el.readyState >= 2) return video.el;
+        const elementVideo = this.elementVideos.get(k);
+        if (elementVideo && !elementVideo.failed && elementVideo.el.readyState >= 2) return elementVideo.el;
+        return this.images.get(k);
+      },
+    };
     drawFrame(this.paint, this.project, clip.sceneIndex, clip.inScene + (time - clip.start), frames);
   }
 
@@ -221,23 +331,83 @@ class Player {
 
   private readonly tick = (): void => {
     if (!this.playing) return;
+
     this.frame = requestAnimationFrame(this.tick);
+
     if (this.holds.size) return;
+
     const time = this.time;
+
     if (time >= this.timeline.duration) {
       this.draw(this.timeline.duration, this.timeline.clips.length - 1);
-      this.turn++; this.halt(this.timeline.duration);
-      this.hooks.onTime?.(this.position, false); this.hooks.onEnd?.();
+
+      this.turn++;
+      this.halt(this.timeline.duration);
+
+      this.hooks.onTime?.(this.position, false);
+      this.hooks.onEnd?.();
+
       return;
     }
-    const index = clipIndexAt(this.timeline, time); const clip = this.timeline.clips[index]!;
+
+    const index = clipIndexAt(this.timeline, time);
+    const clip = this.timeline.clips[index]!;
+    const local = clip.inScene + (time - clip.start);
+    const scene = this.project.scenes[clip.sceneIndex]!;
+    // Keep active scene video layers synchronized with the audio clock.
+    const active = new Set<string>();
+
+    for (const { key, video: elementVideo } of this.sceneElementVideos(
+      scene,
+      local,
+    )) {
+      active.add(key);
+
+      if (elementVideo.failed) {
+        if (this.hooks.strict) {
+          this.fail(this.elementVideoError(clip.sceneIndex));
+          return;
+        }
+
+        continue;
+      }
+
+      if (!elementVideo.ready) {
+        void this.waitForElementVideo(elementVideo, clip, time);
+        return;
+      }
+
+      elementVideo.follow(local);
+    }
+
+    // Stop video and audio for layers that are no longer visible.
+    for (const [key, elementVideo] of this.elementVideos) {
+      if (!active.has(key)) {
+        elementVideo.el.pause();
+      }
+    }
+
+    // Existing avatar video playback.
     const video = this.openAround(index);
-    for (const [i, v] of this.videos) if (i !== index) v.el.pause();
+
+    for (const [i, v] of this.videos) {
+      if (i !== index) v.el.pause();
+    }
+
     if (video && !video.failed) {
-      if (!video.ready) { void this.waitForVideo(video, clip, index, time); return; }
+      if (!video.ready) {
+        void this.waitForVideo(video, clip, index, time);
+        return;
+      }
+
       video.follow(time - clip.start);
     }
-    if (video?.failed && this.hooks.strict) { this.fail(this.videoError(index)); return; }
+
+    if (video?.failed && this.hooks.strict) {
+      this.fail(this.videoError(index));
+      return;
+    }
+
     this.draw(time, index);
     this.hooks.onTime?.(time, true);
   };
@@ -263,6 +433,7 @@ async function loadPlayer({ canvas, project: source, store, hooks, signal = NEVE
   try {
     const sceneName = (i: number) => `Scene ${i + 1}`;
     const speech = new Map<string, AudioBuffer>(); const videoBlobs = new Map<string, Blob>();
+
     const loadSegment = async ({ audioAssetId, videoAssetId }: TakeSegment): Promise<boolean> => {
       const voice = await store.assets.get(audioAssetId); const video = videoAssetId ? await store.assets.get(videoAssetId) : null;
       throwIfCancelled(signal);
@@ -288,6 +459,21 @@ async function loadPlayer({ canvas, project: source, store, hooks, signal = NEVE
       const i = project.scenes.findIndex((s) => [...pictureAssets({ ...project, scenes: [s] })].some((id) => missing.includes(id)));
       throw new Error(i < 0 ? 'An avatar photo is missing or damaged. Add the avatar again, then export.' : `${sceneName(i)} has a picture that is missing or damaged. Replace it, then export.`);
     }
+    const elementVideoBlobs = new Map<string, Blob>();
+
+    for (const id of videoElementAssets(project)) {
+  const asset = await store.assets.get(id);
+
+  if (asset?.kind === 'video') {
+    elementVideoBlobs.set(id, asset.blob);
+  } else if (hooks.strict) {
+    throw new Error(
+      'A video layer is missing, damaged or has an invalid asset type. Record it again, then export.',
+    );
+  }
+
+  throwIfCancelled(signal);
+}
     throwIfCancelled(signal);
     let music: AudioBuffer | null = null;
     if (project.music) {
@@ -297,7 +483,7 @@ async function loadPlayer({ canvas, project: source, store, hooks, signal = NEVE
     }
     await loadFrameFonts(projectText(project));
     throwIfCancelled(signal);
-    return new Player(canvas, project, audio, output(audio), images, speech, videoBlobs, music, hooks);
+    return new Player(canvas, project, audio, output(audio), images, speech, videoBlobs, elementVideoBlobs, music, hooks);
   } catch (error) { void audio.close(); throw error; }
 }
 

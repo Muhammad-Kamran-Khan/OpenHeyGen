@@ -1,11 +1,6 @@
 import type { StubList } from './types.ts';
 
 export const studio = {
-  'studio-recorder': {
-    title: 'Screen recorder', runs: 'page', start: 'apps/web/src/editor/panels/recorder.tsx',
-    will: 'Records your screen, a window or a tab, and puts the recording in the scene.',
-    needs: 'Screen capture with getDisplayMedia, a video element type in the contracts package, and drawing and export of that type in studio-core.',
-  },
   'studio-interactivity': {
     title: 'Interactivity', runs: 'page', start: 'apps/web/src/editor/panels/interactivity.tsx',
     will: 'Adds buttons, questions and jumps between scenes that viewers can press while they watch.',

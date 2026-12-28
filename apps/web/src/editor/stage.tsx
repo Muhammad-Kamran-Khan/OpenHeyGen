@@ -16,7 +16,7 @@ interface Item { id: string; name: string; box: Box; element: SceneElement | nul
 
 /** Pictures and the avatar keep their shape, so they get corners only. On a thin box, eight handles would hide the text. */
 function handlesFor({ element, box }: Item, height: number): Handle[] {
-  if (!element || element.type === 'image') return HANDLES.filter((h) => h.length === 2);
+  if (!element || element.type === 'image' || element.type === 'video') return HANDLES.filter((h) => h.length === 2);
   return box.h * height < 40 ? ['w', 'e', 'se'] : HANDLES;
 }
 
@@ -95,7 +95,7 @@ export function Stage() {
       if (!started && Math.hypot(px, py) < DRAG_PX) return;
       started = true;
       const dx = px / size.width; const dy = py / size.height;
-      if (handle) { place(item, resize(item.box, handle, dx, dy, item.element?.type === 'image' || !item.element || e.shiftKey), key); return; }
+      if (handle) { place(item, resize(item.box, handle, dx, dy, item.element?.type === 'image' || item.element?.type === 'video' || !item.element || e.shiftKey), key); return; }
       const free = e.altKey ? 0 : SNAP_PX;
       const moved = move(item.box, dx, dy, free / size.width, free / size.height);
       setGuides({ x: moved.guideX, y: moved.guideY }); place(item, moved.box, key);

@@ -10,4 +10,4 @@ export { buildSrt, CAPTION_STYLES, sceneDuration, sceneWords } from './captions.
 export { cueForTiming, layerForScript, layerTiming, rebaseCues, scriptTrack, setLayerCue, visibleLayers, type ScriptTrack } from './layer-timing.ts';
 export { AI_LABEL, assetKey, avatarBox, avatarKey, drawFrame, FRAME_FONT_FAMILY, loadFrameFonts } from './compose.ts';
 export { buildTimeline, withCurrentTakes, type Clip, type Timeline } from './timeline.ts';
-export { canExport, createPreview, EXPORT_TAB_HINT, loadFrameImages, renderProblems, renderProject } from './render.ts';
+export { canExport, createPreview, EXPORT_TAB_HINT, loadFrameImages, pickRecordingType, renderProblems, renderProject } from './render.ts';

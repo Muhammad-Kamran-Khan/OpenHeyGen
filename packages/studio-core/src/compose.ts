@@ -7,9 +7,8 @@ import { graphemes, isRtl, needsSpace, tokenize } from './text.ts';
 
 /**
  * Keys drawFrame asks FrameImages for:
- *   asset:ASSET_ID      a background picture or an image element
- *   avatar:SCENE_INDEX  the avatar of a scene (counted from 0): its photo, or the current frame of its video
- * A missing key is skipped, so a frame can be painted while pictures are still loading.
+ *   asset:ASSET_ID      a background picture, an image element or a video element
+ *   avatar:SCENE_INDEX  the avatar of a scene
  */
 export const assetKey = (assetId: string): string => `asset:${assetId}`;
 export const avatarKey = (sceneIndex: number): string => `avatar:${sceneIndex}`;
@@ -174,9 +173,9 @@ function drawElement(ctx: Ctx, e: SceneElement, frame: Size, images: FrameImages
   const box = { x: e.x * frame.width, y: e.y * frame.height, width: e.w * frame.width, height: e.h * frame.height };
   if (box.width <= 0 || box.height <= 0) return;
   if (e.type === 'text') { drawText(ctx, e, box); return; }
-  if (e.type === 'image') {
-    const image = ready(images, assetKey(e.assetId));
-    if (image) { const to = containRect(image.size, box); ctx.drawImage(image.source, to.x, to.y, to.width, to.height); }
+  if (e.type === 'image' || e.type === 'video') {
+    const picture = ready(images, assetKey(e.assetId));
+    if (picture) { const to = containRect(picture.size, box); ctx.drawImage(picture.source, to.x, to.y, to.width, to.height); }
     return;
   }
   ctx.fillStyle = e.color;

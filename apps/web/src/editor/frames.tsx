@@ -3,22 +3,45 @@ import { FRAME_SIZE, type Avatar, type Project, type Scene } from '@openheygen/c
 import { assetKey, avatarKey, drawFrame, isTakeCurrent, loadFrameFonts, type FrameImages, type StudioStore } from '@openheygen/studio-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-async function decode(store: StudioStore, assetId: string): Promise<HTMLImageElement | null> {
+async function decode(store: StudioStore, assetId: string): Promise<CanvasImageSource | null> {
   const asset = await store.assets.get(assetId);
   if (!asset) return null;
+  if (asset.kind === 'video') return decodeVideo(store, assetId);
   const url = URL.createObjectURL(asset.blob); const img = new Image(); img.src = url;
   try { await img.decode(); return img; } catch { return null; } finally { URL.revokeObjectURL(url); }
 }
+async function decodeVideo(store: StudioStore, assetId: string): Promise<CanvasImageSource | null> {
+  const asset = await store.assets.get(assetId);
+  if (!asset) return null;
+  const url = URL.createObjectURL(asset.blob);
+  const video = document.createElement('video');
+  video.muted = true; video.playsInline = true; video.preload = 'auto';
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.addEventListener('loadeddata', () => resolve(), { once: true });
+      video.addEventListener('error', () => reject(new Error('video')), { once: true });
+      video.src = url;
+      video.load();
+    });
+    const width = video.videoWidth; const height = video.videoHeight;
+    if (!width || !height) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    canvas.getContext('2d')?.drawImage(video, 0, 0, width, height);
+    return canvas;
+  } catch { return null; }
+  finally { video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); }
+}
 /** Pictures stay decoded while the studio is open. The object changes whenever one arrives, which triggers a repaint. */
 export function useFrameImages(store: StudioStore, project: Project, avatars: Avatar[]): FrameImages {
-  const cache = useRef(new Map<string, HTMLImageElement | null>());
+  const cache = useRef(new Map<string, CanvasImageSource | null>());
   const [version, setVersion] = useState(0);
   const byKey = useMemo(() => {
     const photos = new Map(avatars.map((a) => [a.id, a.photoAssetId])); const keys = new Map<string, string>();
     project.scenes.forEach((s, i) => {
       const photo = photos.get(s.avatarId ?? ''); if (photo) keys.set(avatarKey(i), photo);
       if (s.background.kind === 'image') keys.set(assetKey(s.background.assetId), s.background.assetId);
-      for (const e of s.elements) if (e.type === 'image') keys.set(assetKey(e.assetId), e.assetId);
+      for (const e of s.elements) if (e.type === 'image' || e.type === 'video') keys.set(assetKey(e.assetId), e.assetId);
     });
     return keys;
   }, [project.scenes, avatars]);

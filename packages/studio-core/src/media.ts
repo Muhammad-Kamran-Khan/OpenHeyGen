@@ -42,13 +42,22 @@ export class FrameVideo {
   readonly el = document.createElement('video');
   failed = false;
   private readonly url: string;
-  constructor(blob: Blob) {
+  constructor(blob: Blob, options: { muted?: boolean } = {}) {
     this.url = URL.createObjectURL(blob);
-    Object.assign(this.el, { muted: true, defaultMuted: true, playsInline: true, preload: 'auto' });
+
+    const muted = options.muted ?? true;
+
+    Object.assign(this.el, {
+      muted,
+      defaultMuted: muted,
+      playsInline: true,
+      preload: 'auto',
+    });
+
     this.el.addEventListener('error', this.fail);
     this.el.src = this.url;
     this.el.load();
-  }
+}
   private readonly fail = () => { this.failed = true; };
   get ready(): boolean { return this.el.readyState >= 2 && !this.el.seeking; }
   /** Shows the frame for a moment in the clip. Resolves false if it could not be read. */

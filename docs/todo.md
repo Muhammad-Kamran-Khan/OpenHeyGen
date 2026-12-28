@@ -41,14 +41,6 @@ Files you add will be used in the video: pictures as scenes, documents as the so
 
 ## Studio
 
-### Screen recorder
-
-Records your screen, a window or a tab, and puts the recording in the scene.
-
-- Needs: Screen capture with getDisplayMedia, a video element type in the contracts package, and drawing and export of that type in studio-core.
-- Can run in the browser
-- Start in [apps/web/src/editor/panels/recorder.tsx](../apps/web/src/editor/panels/recorder.tsx), id `studio-recorder`
-
 ### Interactivity
 
 Adds buttons, questions and jumps between scenes that viewers can press while they watch.

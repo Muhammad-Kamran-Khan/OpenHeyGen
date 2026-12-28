@@ -1,5 +1,4 @@
 /** The saved document. The editor, a future API and the local runner all share this format. */
-
 export const PROJECT_SCHEMA_VERSION = 1;
 export type Aspect = '16:9' | '9:16' | '1:1';
 export const FRAME_SIZE: Record<Aspect, { width: number; height: number }> = {
@@ -28,8 +27,9 @@ interface ElementBase {
 export interface TextElement extends ElementBase { type: 'text'; text: string; color: string; size: number; weight: 400 | 600 | 800; align: 'left' | 'center' | 'right'; background?: string }
 export interface ShapeElement extends ElementBase { type: 'shape'; shape: 'rect' | 'circle' | 'line'; color: string }
 export interface ImageElement extends ElementBase { type: 'image'; assetId: string }
+export interface VideoElement extends ElementBase { type: 'video'; assetId: string }
 /** Array order is paint order: the last element is on top. */
-export type SceneElement = TextElement | ShapeElement | ImageElement;
+export type SceneElement = TextElement | ShapeElement | ImageElement | VideoElement;
 
 export interface Word { text: string; start: number; end: number }
 export interface TakeSegment { audioAssetId: string; /** null = show the still photo */ videoAssetId: string | null; durationSec: number }

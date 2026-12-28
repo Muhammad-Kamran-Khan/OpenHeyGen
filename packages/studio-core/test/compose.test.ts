@@ -74,6 +74,19 @@ test('drawFrame paints background, avatar, elements, captions, then the AI label
   expect(() => drawFrame(ctx, project, 9, 0, new Map())).not.toThrow();
 });
 
+test('video elements paint from the asset key and respect hidden', () => {
+  const el = { x: 0.1, y: 0.1, w: 0.5, h: 0.3, from: 0, to: 1 };
+  const video = { name: 'vid', videoWidth: 640, videoHeight: 360 } as unknown as CanvasImageSource;
+  const images = new Map([[assetKey('vid'), video]]);
+  const project: Project = { ...createProject(), scenes: [{ ...createScene(), elements: [
+    { ...el, id: 'v1', name: 'rec', type: 'video', assetId: 'vid' },
+    { ...el, id: 'v2', name: 'off', type: 'video', assetId: 'vid', hidden: true },
+  ] }] };
+  const { ctx, log } = recorder();
+  drawFrame(ctx, project, 0, 0.1, images as unknown as Map<string, CanvasImageSource>);
+  expect(log.filter((l) => l === 'image:vid')).toHaveLength(1);
+});
+
 test('timeline adds up and finds clips', () => {
   const segment = (durationSec: number) => ({ audioAssetId: 'a', videoAssetId: null, durationSec });
   const take = { inputHash: '', segments: [segment(2), segment(3)], words: [{ text: 'a', start: 0, end: 1 }, { text: 'b', start: 4, end: 5 }], durationSec: 5, createdAt: 1, talkingPhotoProviderId: null };
