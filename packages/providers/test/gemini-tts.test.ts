@@ -217,3 +217,92 @@ it('marks a missing saved interaction unconfirmed instead of submitting a replac
   expect(tracked.events).toEqual(['over']);
   expect(t.to(`POST ${INTERACTIONS}`)).toEqual([]);
 });
+
+it('maps a failed interaction to an actionable error and closes the accepted job', async () => {
+  const tracked = trackJob();
+
+  const t = say(
+    json({
+      id: JOB,
+      status: 'failed',
+      errors: [{ code: 'INVALID_ARGUMENT', message: 'Unsupported voice' }],
+    }),
+    {},
+    {},
+    tracked,
+  );
+
+  const error = await failure(t.run);
+
+  expect(error.code).toBe('invalid-input');
+  expect(error.message).toContain('Unsupported voice');
+  expect(tracked.events).toEqual(['sending', `accepted ${JOB}`, 'over']);
+
+  expect(t.to(`POST ${INTERACTIONS}`)).toHaveLength(1);
+  expect(t.to(`GET ${JOB_URL}`)).toEqual([]);
+});
+
+it('handles a cancelled interaction and closes the accepted job', async () => {
+  const tracked = trackJob();
+
+  const t = say(
+    json({
+      id: JOB,
+      status: 'cancelled',
+    }),
+    {},
+    {},
+    tracked,
+  );
+
+  const error = await failure(t.run);
+
+  expect(error.code).toBe('cancelled');
+  expect(error.message).toMatch(/cancelled/i);
+  expect(tracked.events).toEqual(['sending', `accepted ${JOB}`, 'over']);
+
+  expect(t.to(`POST ${INTERACTIONS}`)).toHaveLength(1);
+  expect(t.to(`GET ${JOB_URL}`)).toEqual([]);
+});
+
+it('rejects missing or malformed audio without submitting another paid request', async () => {
+  const invalidReplies: unknown[] = [
+    {
+      id: JOB,
+      status: 'completed',
+      steps: [
+        {
+          type: 'model_output',
+          content: [],
+        },
+      ],
+    },
+    {
+      id: JOB,
+      status: 'completed',
+      steps: [
+        {
+          type: 'model_output',
+          content: [{ type: 'audio', data: '%%%not-base64%%%' }],
+        },
+      ],
+    },
+  ];
+
+  for (const reply of invalidReplies) {
+    const tracked = trackJob();
+    const t = say(json(reply), {}, {}, tracked);
+
+    const error = await failure(t.run);
+
+    expect(error.code).toBe('unknown');
+    expect(error.message).toContain('no usable WAV audio');
+
+    // The accepted interaction remains recorded for recovery.
+    expect(tracked.events).toEqual(['sending', `accepted ${JOB}`]);
+
+    // No duplicate paid request or unnecessary polling.
+    expect(t.to(`POST ${INTERACTIONS}`)).toHaveLength(1);
+    expect(t.to(`GET ${JOB_URL}`)).toEqual([]);
+  }
+});
